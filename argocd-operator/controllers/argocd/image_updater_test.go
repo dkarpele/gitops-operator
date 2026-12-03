@@ -543,7 +543,7 @@ func TestDeleteImageUpdaterClusterRBAC(t *testing.T) {
 
 		if clusterRole != nil {
 			assert.NoError(t, r.reconcileImageUpdaterClusterRoleBinding(a, clusterRole, &v1.ServiceAccount{
-				ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: a.Namespace},
+				ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(a.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: a.Namespace},
 			}))
 		}
 
@@ -588,7 +588,7 @@ func TestReconcileImageUpdater_RoleForNamespace(t *testing.T) {
 
 	testRole := &rbacv1.Role{}
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleNameForApplicationSourceNamespaces(targetNS, a),
+		Name:      imageUpdaterNamespaceRBACName(targetNS, a),
 		Namespace: targetNS,
 	}, testRole))
 
@@ -600,7 +600,7 @@ func TestReconcileImageUpdater_RoleForNamespace(t *testing.T) {
 	assert.NoError(t, err)
 
 	err = r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleNameForApplicationSourceNamespaces(targetNS, a),
+		Name:      imageUpdaterNamespaceRBACName(targetNS, a),
 		Namespace: targetNS,
 	}, testRole)
 	assert.True(t, errors.IsNotFound(err))
@@ -663,7 +663,7 @@ func TestReconcileImageUpdater_RoleBindingForNamespace(t *testing.T) {
 	r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
 	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{
-		Name:      getRoleNameForApplicationSourceNamespaces(targetNS, a),
+		Name:      imageUpdaterNamespaceRBACName(targetNS, a),
 		Namespace: targetNS,
 	}}
 	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{
@@ -676,7 +676,7 @@ func TestReconcileImageUpdater_RoleBindingForNamespace(t *testing.T) {
 
 	rb := &rbacv1.RoleBinding{}
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleBindingNameForSourceNamespaces(a.Name, targetNS),
+		Name:      imageUpdaterNamespaceRBACName(targetNS, a),
 		Namespace: targetNS,
 	}, rb))
 
@@ -692,7 +692,7 @@ func TestReconcileImageUpdater_RoleBindingForNamespace(t *testing.T) {
 	assert.NoError(t, err)
 
 	err = r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleBindingNameForSourceNamespaces(a.Name, targetNS),
+		Name:      imageUpdaterNamespaceRBACName(targetNS, a),
 		Namespace: targetNS,
 	}, rb)
 	assert.True(t, errors.IsNotFound(err))
@@ -870,7 +870,7 @@ func TestReconcileImageUpdaterRBAC_WatchScope(t *testing.T) {
 				}
 			}
 
-			sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: a.Namespace}}
+			sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(a.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: a.Namespace}}
 
 			ws, expanded := testResolveWatchNamespaces(t, r, a)
 			_, err := r.reconcileImageUpdaterRBAC(a, sa, ws, expanded)
@@ -893,14 +893,14 @@ func TestReconcileImageUpdaterRBAC_WatchScope(t *testing.T) {
 					// Pattern-list mode: per-namespace manager role.
 					role := &rbacv1.Role{}
 					assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-						Name:      getRoleNameForApplicationSourceNamespaces(ns, a),
+						Name:      imageUpdaterNamespaceRBACName(ns, a),
 						Namespace: ns,
 					}, role), "expected manager role in namespace %s", ns)
 					assert.Equal(t, policyRuleForRoleManagerRoleForImageUpdaterController(), role.Rules)
 
 					rb := &rbacv1.RoleBinding{}
 					assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-						Name:      getRoleBindingNameForSourceNamespaces(a.Name, ns),
+						Name:      imageUpdaterNamespaceRBACName(ns, a),
 						Namespace: ns,
 					}, rb), "expected manager role binding in namespace %s", ns)
 					assert.Equal(t, role.Name, rb.RoleRef.Name)
@@ -918,7 +918,7 @@ func TestReconcileImageUpdaterRBAC_WatchScope(t *testing.T) {
 					continue
 				}
 				err := r.Get(context.TODO(), types.NamespacedName{
-					Name:      getRoleNameForApplicationSourceNamespaces(ns, a),
+					Name:      imageUpdaterNamespaceRBACName(ns, a),
 					Namespace: ns,
 				}, &rbacv1.Role{})
 				assert.True(t, errors.IsNotFound(err), "namespace %s should not have a manager role, got error: %v", ns, err)
@@ -1025,7 +1025,7 @@ func TestPruneImageUpdaterNamespaceRBAC(t *testing.T) {
 	r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
 	rules := policyRuleForRoleManagerRoleForImageUpdaterController()
-	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: a.Namespace}}
+	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(a.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: a.Namespace}}
 
 	// Create roles and bindings in ns1, ns2, ns3.
 	for _, ns := range []string{"ns1", "ns2", "ns3"} {
@@ -1038,7 +1038,7 @@ func TestPruneImageUpdaterNamespaceRBAC(t *testing.T) {
 	// Verify label is present on the created role.
 	roleNs1 := &rbacv1.Role{}
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleNameForApplicationSourceNamespaces("ns1", a),
+		Name:      imageUpdaterNamespaceRBACName("ns1", a),
 		Namespace: "ns1",
 	}, roleNs1))
 	assert.Equal(t, "true", roleNs1.Labels[imageUpdaterManagedNamespaceLabel])
@@ -1050,24 +1050,24 @@ func TestPruneImageUpdaterNamespaceRBAC(t *testing.T) {
 
 		// ns1 must still exist.
 		assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-			Name:      getRoleNameForApplicationSourceNamespaces("ns1", a),
+			Name:      imageUpdaterNamespaceRBACName("ns1", a),
 			Namespace: "ns1",
 		}, &rbacv1.Role{}))
 		assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-			Name:      getRoleBindingNameForSourceNamespaces(a.Name, "ns1"),
+			Name:      imageUpdaterNamespaceRBACName("ns1", a),
 			Namespace: "ns1",
 		}, &rbacv1.RoleBinding{}))
 
 		// ns2 and ns3 must be gone.
 		for _, ns := range []string{"ns2", "ns3"} {
 			err := r.Get(context.TODO(), types.NamespacedName{
-				Name:      getRoleNameForApplicationSourceNamespaces(ns, a),
+				Name:      imageUpdaterNamespaceRBACName(ns, a),
 				Namespace: ns,
 			}, &rbacv1.Role{})
 			assert.True(t, errors.IsNotFound(err), "expected role in %s to be deleted", ns)
 
 			err = r.Get(context.TODO(), types.NamespacedName{
-				Name:      getRoleBindingNameForSourceNamespaces(a.Name, ns),
+				Name:      imageUpdaterNamespaceRBACName(ns, a),
 				Namespace: ns,
 			}, &rbacv1.RoleBinding{})
 			assert.True(t, errors.IsNotFound(err), "expected role binding in %s to be deleted", ns)
@@ -1078,13 +1078,13 @@ func TestPruneImageUpdaterNamespaceRBAC(t *testing.T) {
 		assert.NoError(t, r.pruneImageUpdaterNamespaceRBAC(a, map[string]any{}))
 
 		err := r.Get(context.TODO(), types.NamespacedName{
-			Name:      getRoleNameForApplicationSourceNamespaces("ns1", a),
+			Name:      imageUpdaterNamespaceRBACName("ns1", a),
 			Namespace: "ns1",
 		}, &rbacv1.Role{})
 		assert.True(t, errors.IsNotFound(err))
 
 		err = r.Get(context.TODO(), types.NamespacedName{
-			Name:      getRoleBindingNameForSourceNamespaces(a.Name, "ns1"),
+			Name:      imageUpdaterNamespaceRBACName("ns1", a),
 			Namespace: "ns1",
 		}, &rbacv1.RoleBinding{})
 		assert.True(t, errors.IsNotFound(err))
@@ -1120,8 +1120,8 @@ func TestPruneImageUpdaterNamespaceRBAC_ScopedByOwnerNamespace(t *testing.T) {
 	r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
 	rules := policyRuleForRoleManagerRoleForImageUpdaterController()
-	saA := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: instanceA.Namespace}}
-	saB := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: instanceB.Namespace}}
+	saA := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(instanceA.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: instanceA.Namespace}}
+	saB := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(instanceB.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: instanceB.Namespace}}
 
 	// Each instance watches its own distinct target namespace.
 	roleA, err := r.reconcileImageUpdaterRoleForNamespace("ns-for-a", instanceA, rules)
@@ -1145,7 +1145,7 @@ func TestPruneImageUpdaterNamespaceRBAC_ScopedByOwnerNamespace(t *testing.T) {
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{Name: roleB.Name, Namespace: "ns-for-b"}, &rbacv1.Role{}),
 		"instance B's role must survive pruning triggered by instance A")
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleBindingNameForSourceNamespaces(instanceB.Name, "ns-for-b"),
+		Name:      imageUpdaterNamespaceRBACName("ns-for-b", instanceB),
 		Namespace: "ns-for-b",
 	}, &rbacv1.RoleBinding{}), "instance B's role binding must survive pruning triggered by instance A")
 }
@@ -1175,8 +1175,8 @@ func TestPruneImageUpdaterNamespaceRBAC_RoleRetryableAfterRoleBindingDeleted(t *
 	r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
 	rules := policyRuleForRoleManagerRoleForImageUpdaterController()
-	saA := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: instanceA.Namespace}}
-	saB := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: instanceB.Namespace}}
+	saA := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(instanceA.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: instanceA.Namespace}}
+	saB := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(instanceB.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: instanceB.Namespace}}
 
 	roleA, err := r.reconcileImageUpdaterRoleForNamespace("ns-for-a", instanceA, rules)
 	require.NoError(t, err)
@@ -1192,7 +1192,7 @@ func TestPruneImageUpdaterNamespaceRBAC_RoleRetryableAfterRoleBindingDeleted(t *
 	// before the Role itself was pruned.
 	rbA := &rbacv1.RoleBinding{}
 	require.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleBindingNameForSourceNamespaces(instanceA.Name, "ns-for-a"),
+		Name:      imageUpdaterNamespaceRBACName("ns-for-a", instanceA),
 		Namespace: "ns-for-a",
 	}, rbA))
 	require.NoError(t, r.Delete(context.TODO(), rbA))
@@ -1208,7 +1208,7 @@ func TestPruneImageUpdaterNamespaceRBAC_RoleRetryableAfterRoleBindingDeleted(t *
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{Name: roleB.Name, Namespace: "ns-for-b"}, &rbacv1.Role{}),
 		"instance B's role must survive pruning triggered by instance A")
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleBindingNameForSourceNamespaces(instanceB.Name, "ns-for-b"),
+		Name:      imageUpdaterNamespaceRBACName("ns-for-b", instanceB),
 		Namespace: "ns-for-b",
 	}, &rbacv1.RoleBinding{}), "instance B's role binding must survive pruning triggered by instance A")
 }
@@ -1252,19 +1252,11 @@ func TestPruneImageUpdaterNamespaceRBAC_LegacyRoleRetryAfterFailedDelete(t *test
 	r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
 	rules := policyRuleForRoleManagerRoleForImageUpdaterController()
-	saA := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: instanceA.Namespace}}
-	saB := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: instanceB.Namespace}}
-
-	roleA, err := r.reconcileImageUpdaterRoleForNamespace("ns-for-a", instanceA, rules)
-	require.NoError(t, err)
-	require.NotNil(t, roleA)
-	require.NoError(t, r.reconcileImageUpdaterRoleBindingForNamespace("ns-for-a", instanceA, roleA, saA))
-
-	// Simulate a legacy Role created before imageUpdaterOwnerNamespaceLabel existed by stripping
-	// the label: its only ownership evidence is now the RoleBinding created above.
-	require.NoError(t, r.Get(context.TODO(), types.NamespacedName{Name: roleA.Name, Namespace: "ns-for-a"}, roleA))
+	saB := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(instanceB.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: instanceB.Namespace}}
+	roleA, rbA := legacyImageUpdaterRBAC(instanceA, "ns-for-a")
 	delete(roleA.Labels, imageUpdaterOwnerNamespaceLabel)
-	require.NoError(t, r.Update(context.TODO(), roleA))
+	require.NoError(t, r.Create(context.TODO(), roleA))
+	require.NoError(t, r.Create(context.TODO(), rbA))
 
 	roleB, err := r.reconcileImageUpdaterRoleForNamespace("ns-for-b", instanceB, rules)
 	require.NoError(t, err)
@@ -1297,7 +1289,7 @@ func TestPruneImageUpdaterNamespaceRBAC_LegacyRoleRetryAfterFailedDelete(t *test
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{Name: roleB.Name, Namespace: "ns-for-b"}, &rbacv1.Role{}),
 		"instance B's role must survive instance A's pruning")
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleBindingNameForSourceNamespaces(instanceB.Name, "ns-for-b"),
+		Name:      imageUpdaterNamespaceRBACName("ns-for-b", instanceB),
 		Namespace: "ns-for-b",
 	}, &rbacv1.RoleBinding{}), "instance B's role binding must survive instance A's pruning")
 }
@@ -1331,7 +1323,7 @@ func TestReconcileImageUpdaterRBAC_PrunesStaleNamespaces(t *testing.T) {
 	cl := makeTestReconcilerClient(sch, resObjs, subresObjs, runtimeObjs)
 	r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
-	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: a.Namespace}}
+	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(a.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: a.Namespace}}
 
 	// First reconcile: both namespaces get roles.
 	ws, expanded := testResolveWatchNamespaces(t, r, a)
@@ -1340,7 +1332,7 @@ func TestReconcileImageUpdaterRBAC_PrunesStaleNamespaces(t *testing.T) {
 
 	for _, ns := range []string{"ns1", "ns2"} {
 		assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-			Name:      getRoleNameForApplicationSourceNamespaces(ns, a),
+			Name:      imageUpdaterNamespaceRBACName(ns, a),
 			Namespace: ns,
 		}, &rbacv1.Role{}), "expected role in %s after first reconcile", ns)
 	}
@@ -1357,19 +1349,19 @@ func TestReconcileImageUpdaterRBAC_PrunesStaleNamespaces(t *testing.T) {
 
 	// ns1 still exists.
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleNameForApplicationSourceNamespaces("ns1", a),
+		Name:      imageUpdaterNamespaceRBACName("ns1", a),
 		Namespace: "ns1",
 	}, &rbacv1.Role{}))
 
 	// ns2 is gone.
 	err = r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleNameForApplicationSourceNamespaces("ns2", a),
+		Name:      imageUpdaterNamespaceRBACName("ns2", a),
 		Namespace: "ns2",
 	}, &rbacv1.Role{})
 	assert.True(t, errors.IsNotFound(err), "stale role in ns2 should have been pruned")
 
 	err = r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleBindingNameForSourceNamespaces(a.Name, "ns2"),
+		Name:      imageUpdaterNamespaceRBACName("ns2", a),
 		Namespace: "ns2",
 	}, &rbacv1.RoleBinding{})
 	assert.True(t, errors.IsNotFound(err), "stale role binding in ns2 should have been pruned")
@@ -1406,7 +1398,7 @@ func TestReconcileImageUpdaterRBAC_RevokesStaleNamespacesWhenScopeRejected(t *te
 	cl := makeTestReconcilerClient(sch, resObjs, subresObjs, runtimeObjs)
 	r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
-	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: a.Namespace}}
+	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(a.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: a.Namespace}}
 
 	// First reconcile while cluster-scoped: both namespaces get manager Roles/RoleBindings.
 	ws, expanded := testResolveWatchNamespaces(t, r, a)
@@ -1414,7 +1406,7 @@ func TestReconcileImageUpdaterRBAC_RevokesStaleNamespacesWhenScopeRejected(t *te
 	require.NoError(t, err)
 	for _, ns := range []string{"ns1", "ns2"} {
 		assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-			Name:      getRoleNameForApplicationSourceNamespaces(ns, a),
+			Name:      imageUpdaterNamespaceRBACName(ns, a),
 			Namespace: ns,
 		}, &rbacv1.Role{}), "expected role in %s after first reconcile", ns)
 	}
@@ -1431,13 +1423,13 @@ func TestReconcileImageUpdaterRBAC_RevokesStaleNamespacesWhenScopeRejected(t *te
 	// it in place indefinitely just because those namespaces no longer qualify.
 	for _, ns := range []string{"ns1", "ns2"} {
 		roleErr := r.Get(context.TODO(), types.NamespacedName{
-			Name:      getRoleNameForApplicationSourceNamespaces(ns, a),
+			Name:      imageUpdaterNamespaceRBACName(ns, a),
 			Namespace: ns,
 		}, &rbacv1.Role{})
 		assert.True(t, errors.IsNotFound(roleErr), "stale role in %s should have been revoked, got: %v", ns, roleErr)
 
 		rbErr := r.Get(context.TODO(), types.NamespacedName{
-			Name:      getRoleBindingNameForSourceNamespaces(a.Name, ns),
+			Name:      imageUpdaterNamespaceRBACName(ns, a),
 			Namespace: ns,
 		}, &rbacv1.RoleBinding{})
 		assert.True(t, errors.IsNotFound(rbErr), "stale role binding in %s should have been revoked, got: %v", ns, rbErr)
@@ -1467,7 +1459,7 @@ func TestReconcileImageUpdaterRBAC_RevokesClusterRBACWhenScopeRejected(t *testin
 	cl := makeTestReconcilerClient(sch, resObjs, subresObjs, []runtime.Object{})
 	r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
-	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: a.Namespace}}
+	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(a.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: a.Namespace}}
 	clusterRBACName := GenerateUniqueResourceName(common.ArgoCDImageUpdaterControllerComponent, a)
 
 	// First reconcile while cluster-scoped: ClusterRole/ClusterRoleBinding get created.
@@ -1514,8 +1506,8 @@ func TestReconcileImageUpdaterControllerEnabled_RevokesRBACOnInvalidWatchNamespa
 	cl := makeTestReconcilerClient(sch, resObjs, subresObjs, []runtime.Object{})
 	r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
-	saA := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: instanceA.Namespace}}
-	saB := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: instanceB.Namespace}}
+	saA := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(instanceA.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: instanceA.Namespace}}
+	saB := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(instanceB.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: instanceB.Namespace}}
 	clusterRBACNameA := GenerateUniqueResourceName(common.ArgoCDImageUpdaterControllerComponent, instanceA)
 
 	// Grant instance A cluster-wide RBAC under a previously valid "*" configuration, and grant
@@ -1547,7 +1539,7 @@ func TestReconcileImageUpdaterControllerEnabled_RevokesRBACOnInvalidWatchNamespa
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{Name: roleB.Name, Namespace: "ns-for-b"}, &rbacv1.Role{}),
 		"instance B's role must survive instance A's cleanup")
 	assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleBindingNameForSourceNamespaces(instanceB.Name, "ns-for-b"),
+		Name:      imageUpdaterNamespaceRBACName("ns-for-b", instanceB),
 		Namespace: "ns-for-b",
 	}, &rbacv1.RoleBinding{}), "instance B's role binding must survive instance A's cleanup")
 }
@@ -1642,7 +1634,7 @@ func TestReconcileImageUpdaterDeployment_WatchNamespacesExpanded(t *testing.T) {
 			cl := makeTestReconcilerClient(sch, resObjs, resObjs, []runtime.Object{})
 			r := makeTestReconciler(cl, sch, testclient.NewSimpleClientset())
 
-			sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: a.Namespace}}
+			sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(a.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: a.Namespace}}
 			ws, expanded := testResolveWatchNamespaces(t, r, a)
 			assert.NoError(t, r.reconcileImageUpdaterDeployment(a, sa, ws, expanded))
 
@@ -1772,7 +1764,7 @@ func TestReconcileImageUpdaterControllerEnabled_DeploymentEnvMatchesGrantedRBAC(
 				for _, ns := range splitAndFilterPatterns(env.Value) {
 					role := &rbacv1.Role{}
 					err := r.Get(context.TODO(), types.NamespacedName{
-						Name:      getRoleNameForApplicationSourceNamespaces(ns, a),
+						Name:      imageUpdaterNamespaceRBACName(ns, a),
 						Namespace: ns,
 					}, role)
 					if !assert.NoError(t, err, "pod env IMAGE_UPDATER_WATCH_NAMESPACES=%q names namespace %q, which has no image-updater manager Role", env.Value, ns) {
@@ -1780,7 +1772,7 @@ func TestReconcileImageUpdaterControllerEnabled_DeploymentEnvMatchesGrantedRBAC(
 					}
 					assert.Equal(t, managerRules, role.Rules, "manager Role in %q has unexpected rules", ns)
 					assert.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-						Name:      getRoleBindingNameForSourceNamespaces(a.Name, ns),
+						Name:      imageUpdaterNamespaceRBACName(ns, a),
 						Namespace: ns,
 					}, &rbacv1.RoleBinding{}), "pod env names namespace %q, which has no image-updater manager RoleBinding", ns)
 				}
@@ -1789,12 +1781,12 @@ func TestReconcileImageUpdaterControllerEnabled_DeploymentEnvMatchesGrantedRBAC(
 			// Namespaces that did not consent must never receive RBAC, whatever the env fallback is.
 			for _, ns := range tt.wantNoRBACIn {
 				err := r.Get(context.TODO(), types.NamespacedName{
-					Name:      getRoleNameForApplicationSourceNamespaces(ns, a),
+					Name:      imageUpdaterNamespaceRBACName(ns, a),
 					Namespace: ns,
 				}, &rbacv1.Role{})
 				assert.True(t, errors.IsNotFound(err), "non-consenting namespace %q must not get a manager Role, got: %v", ns, err)
 				err = r.Get(context.TODO(), types.NamespacedName{
-					Name:      getRoleBindingNameForSourceNamespaces(a.Name, ns),
+					Name:      imageUpdaterNamespaceRBACName(ns, a),
 					Namespace: ns,
 				}, &rbacv1.RoleBinding{})
 				assert.True(t, errors.IsNotFound(err), "non-consenting namespace %q must not get a manager RoleBinding, got: %v", ns, err)
@@ -2123,7 +2115,7 @@ func TestReconcileImageUpdaterRBAC_PreservesCRNamespaceInWatchList(t *testing.T)
 	ws, expanded := testResolveWatchNamespaces(t, r, a)
 	assert.Equal(t, []string{testNamespace, "team-b"}, expanded, "cr.Namespace must be preserved when explicitly listed, not silently dropped")
 
-	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "sa", Namespace: a.Namespace}}
+	sa := &v1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: getServiceAccountName(a.Name, common.ArgoCDImageUpdaterControllerComponent), Namespace: a.Namespace}}
 	_, err := r.reconcileImageUpdaterRBAC(a, sa, ws, expanded)
 	require.NoError(t, err)
 
@@ -2131,21 +2123,21 @@ func TestReconcileImageUpdaterRBAC_PreservesCRNamespaceInWatchList(t *testing.T)
 	// so the controller can actually manage Applications/ImageUpdaters in its own namespace.
 	managerRole := &rbacv1.Role{}
 	require.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleNameForApplicationSourceNamespaces(testNamespace, a),
+		Name:      imageUpdaterNamespaceRBACName(testNamespace, a),
 		Namespace: testNamespace,
 	}, managerRole), "expected a manager role for cr.Namespace")
 	assert.Equal(t, policyRuleForRoleManagerRoleForImageUpdaterController(), managerRole.Rules)
 
 	managerRB := &rbacv1.RoleBinding{}
 	require.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleBindingNameForSourceNamespaces(a.Name, testNamespace),
+		Name:      imageUpdaterNamespaceRBACName(testNamespace, a),
 		Namespace: testNamespace,
 	}, managerRB), "expected a manager role binding for cr.Namespace")
 	assert.Equal(t, managerRole.Name, managerRB.RoleRef.Name)
 
 	// team-b gets the same treatment.
 	require.NoError(t, r.Get(context.TODO(), types.NamespacedName{
-		Name:      getRoleNameForApplicationSourceNamespaces("team-b", a),
+		Name:      imageUpdaterNamespaceRBACName("team-b", a),
 		Namespace: "team-b",
 	}, &rbacv1.Role{}))
 

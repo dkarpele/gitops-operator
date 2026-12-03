@@ -77,12 +77,12 @@ var _ = Describe("GitOps Operator Sequential E2E Tests", func() {
 		// imageUpdaterRoleName returns the expected Role name created by the operator
 		// in a watch namespace for the Image Updater.
 		imageUpdaterRoleName := func(ns string) string {
-			return fmt.Sprintf("%s_%s", argocdName, ns)
+			return argoutil.TruncateWithHash(fmt.Sprintf("%s_%s_argocd-image-updater-controller_%s", argocdName, argoNamespace.Name, ns), argoutil.GetMaxLabelLength())
 		}
 
 		// imageUpdaterRoleBindingName returns the expected RoleBinding name (possibly truncated).
 		imageUpdaterRoleBindingName := func(ns string) string {
-			return argoutil.TruncateWithHash(fmt.Sprintf("%s_%s", argocdName, ns), argoutil.GetMaxLabelLength())
+			return imageUpdaterRoleName(ns)
 		}
 
 		// registerClusterConfigNamespace sets ARGOCD_CLUSTER_CONFIG_NAMESPACES to ns and returns
@@ -147,6 +147,110 @@ var _ = Describe("GitOps Operator Sequential E2E Tests", func() {
 				ObjectMeta: metav1.ObjectMeta{Name: imageUpdaterRoleBindingName(ns), Namespace: ns},
 			}, "2m", "5s").Should(k8sFixture.NotExistByName())
 		}
+
+		It("keeps overlapping Image Updater and application RBAC isolated across same-named instances", func() {
+			var cleanup func()
+			argoNamespace, cleanup = fixture.CreateNamespaceWithCleanupFunc("argocd-e2e-iuw-owner-a")
+			cleanupFunctions = append(cleanupFunctions, cleanup)
+			otherNamespace, cleanupOther := fixture.CreateNamespaceWithCleanupFunc("argocd-e2e-iuw-owner-b")
+			target, cleanupTarget := fixture.CreateNamespaceWithCleanupFunc("argocd-e2e-iuw-shared")
+			cleanupFunctions = append(cleanupFunctions, registerClusterConfigNamespace(argoNamespace.Name+","+otherNamespace.Name))
+
+			argoCD = &argov1beta1api.ArgoCD{
+				ObjectMeta: metav1.ObjectMeta{Name: argocdName, Namespace: argoNamespace.Name},
+				Spec: argov1beta1api.ArgoCDSpec{
+					SourceNamespaces: []string{target.Name},
+					ApplicationSet:   &argov1beta1api.ArgoCDApplicationSet{SourceNamespaces: []string{target.Name}},
+					ImageUpdater: argov1beta1api.ArgoCDImageUpdaterSpec{
+						Enabled: true,
+						Env:     []corev1.EnvVar{{Name: "IMAGE_UPDATER_WATCH_NAMESPACES", Value: target.Name}},
+					},
+				},
+			}
+			other := argoCD.DeepCopy()
+			other.Namespace = otherNamespace.Name
+			other.Spec.SourceNamespaces = nil
+			other.Spec.ApplicationSet = nil
+			cleanupFunctions = append(cleanupFunctions, func() {
+				err := k8sClient.Delete(ctx, other)
+				Expect(apierrors.IsNotFound(err) || err == nil).To(BeTrue())
+			}, cleanupOther, cleanupTarget)
+			Expect(k8sClient.Create(ctx, argoCD)).To(Succeed())
+			Expect(k8sClient.Create(ctx, other)).To(Succeed())
+
+			nameA := imageUpdaterRoleName(target.Name)
+			nameB := argoutil.TruncateWithHash(fmt.Sprintf("%s_%s_argocd-image-updater-controller_%s", argocdName, other.Namespace, target.Name), argoutil.GetMaxLabelLength())
+			sourceRoleName := fmt.Sprintf("%s_%s", argocdName, target.Name)
+			sourceBindingName := argoutil.TruncateWithHash(sourceRoleName, argoutil.GetMaxLabelLength())
+			appsetName := fmt.Sprintf("%s-%s-applicationset", argocdName, argoNamespace.Name)
+			objects := []client.Object{}
+			for _, names := range [][2]string{{nameA, nameA}, {nameB, nameB}, {sourceRoleName, sourceBindingName}, {appsetName, appsetName}} {
+				objects = append(objects,
+					&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: names[0], Namespace: target.Name}},
+					&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: names[1], Namespace: target.Name}},
+				)
+			}
+			By("waiting for all four independent Role and RoleBinding pairs")
+			for _, obj := range objects {
+				Eventually(obj, "3m", "2s").Should(k8sFixture.ExistByName())
+			}
+			for i, instance := range []*argov1beta1api.ArgoCD{argoCD, other} {
+				binding := objects[2*i+1].(*rbacv1.RoleBinding)
+				Expect(binding.Subjects).To(Equal([]rbacv1.Subject{{
+					Kind: rbacv1.ServiceAccountKind, Namespace: instance.Namespace,
+					Name: fmt.Sprintf("%s-argocd-image-updater-controller", argocdName),
+				}}))
+				Expect(binding.RoleRef.Name).To(Equal(objects[2*i].GetName()))
+			}
+			Expect(objects[5].(*rbacv1.RoleBinding).Subjects).To(ConsistOf(
+				rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Namespace: argoNamespace.Name, Name: argocdName + "-argocd-server"},
+				rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Namespace: argoNamespace.Name, Name: argocdName + "-argocd-application-controller"},
+			))
+			stable := make([]client.Object, len(objects))
+			for i, obj := range objects {
+				stable[i] = obj.DeepCopyObject().(client.Object)
+			}
+
+			By("reconciling both instances repeatedly without changing RBAC identities or permissions")
+			for i := range 3 {
+				for _, instance := range []*argov1beta1api.ArgoCD{argoCD, other} {
+					argocdFixture.Update(instance, func(ac *argov1beta1api.ArgoCD) {
+						if ac.Annotations == nil {
+							ac.Annotations = map[string]string{}
+						}
+						ac.Annotations["test.gitops/rbac-reconcile"] = fmt.Sprint(i)
+					})
+				}
+				Consistently(func(g Gomega) {
+					for i, obj := range objects {
+						g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+						g.Expect(obj.GetUID()).To(Equal(stable[i].GetUID()))
+						switch current := obj.(type) {
+						case *rbacv1.Role:
+							g.Expect(current.Rules).To(Equal(stable[i].(*rbacv1.Role).Rules))
+						case *rbacv1.RoleBinding:
+							g.Expect(current.Subjects).To(Equal(stable[i].(*rbacv1.RoleBinding).Subjects))
+							g.Expect(current.RoleRef).To(Equal(stable[i].(*rbacv1.RoleBinding).RoleRef))
+						}
+					}
+				}, "10s", "1s").Should(Succeed())
+			}
+
+			By("removing only the first instance's Image Updater scope")
+			argocdFixture.Update(argoCD, func(ac *argov1beta1api.ArgoCD) { ac.Spec.ImageUpdater.Env = nil })
+			expectRBACPruned(target.Name)
+			for _, obj := range objects[2:] {
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+			}
+
+			By("removing the application scope while the second Image Updater still watches the namespace")
+			argocdFixture.Update(argoCD, func(ac *argov1beta1api.ArgoCD) { ac.Spec.SourceNamespaces = nil })
+			Eventually(objects[4], "2m", "2s").Should(k8sFixture.NotExistByName())
+			Eventually(objects[5], "2m", "2s").Should(k8sFixture.NotExistByName())
+			for _, obj := range objects[2:4] {
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+			}
+		})
 
 		It("verifies that creating a new namespace matching IMAGE_UPDATER_WATCH_NAMESPACES triggers automatic RBAC creation without manual operator interaction", func() {
 

@@ -245,6 +245,11 @@ func (r *ReconcileArgoCD) internalReconcile(ctx context.Context, request ctrl.Re
 
 	ActiveInstanceReconciliationCount.WithLabelValues(argocd.Namespace).Inc()
 
+	// Preserve legacy Image Updater grants before source RBAC discovery/cleanup.
+	if err := r.prepareImageUpdaterNamespaceRBACMigration(argocd); err != nil {
+		return reconcile.Result{}, argocd, argoCDStatus, err
+	}
+
 	if argocd.GetDeletionTimestamp() != nil {
 
 		argoCDStatus.Phase = "Unknown" // Set to Unknown since we are in the process of deleting ArgoCD CR
